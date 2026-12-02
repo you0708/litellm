@@ -140,6 +140,13 @@ RUN mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -
     uv venv /opt/liteadmin --python python3.13 && \
     uv pip install --python /opt/liteadmin/bin/python --require-hashes -r /tmp/liteadmin/requirements.txt && \
     uv pip install --python /opt/liteadmin/bin/python --no-deps /tmp/liteadmin
+# liteadmin has an independent environment; align these security fixes with
+# uv.lock without changing its remaining hashed dependency set.
+RUN printf '%s\n' \
+      'opentelemetry-api==1.45.2 --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34' \
+      'PyJWT==2.15.0 --hash=sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc56564954f8' | \
+    uv pip install --python /opt/liteadmin/bin/python --upgrade --no-deps --only-binary :all: --require-hashes -r /dev/stdin && \
+    uv pip check --python /opt/liteadmin/bin/python
 
 # Runtime stage
 FROM $LITELLM_RUNTIME_IMAGE AS runtime
