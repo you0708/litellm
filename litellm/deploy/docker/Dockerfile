@@ -118,6 +118,16 @@ RUN uv sync --frozen --no-install-package litellm-proxy --no-default-groups --no
 
 RUN uv pip install --python /app/.venv/bin/python --no-deps /wheels/litellm_proxy-*.whl
 
+# Keep the SDK's compatible cryptography release while replacing its bundled
+# OpenSSL with the reviewed system library. Do this after the native SDK build.
+RUN apk del openssl-dev && \
+    apk add --no-cache pkgconf openssl-4.0-dev=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
+    test "$(pkg-config --modversion openssl)" = 4.0.4 && \
+    printf '%s\n' 'cryptography==50.0.0 --hash=sha256:eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9' | \
+    OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
+    uv pip install --python /app/.venv/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin && \
+    uv pip check --python /app/.venv/bin/python
+
 RUN cp -r litellm/enterprise litellm/runtime "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/litellm/"
 
 RUN HOME=/opt/prisma XDG_CACHE_HOME=/opt/prisma/.cache PRISMA_BINARY_CACHE_DIR=/opt/prisma/binaries \
@@ -131,9 +141,7 @@ RUN mkdir -p /var/lib/litellm/ui /var/lib/litellm/assets && \
     cp litellm/proxy/logo.png /var/lib/litellm/assets/logo.png && \
     touch /var/lib/litellm/ui/.litellm_ui_ready
 
-FROM $LITELLM_BUILD_IMAGE AS liteadmin-builder
-COPY --from=uvbin /uv /usr/local/bin/uv
-RUN apk add --no-cache python-3.13
+FROM builder AS liteadmin-builder
 ADD --checksum=sha256:4fb1847e28e2be30ba76dac94f02c4903291326516a0f4ba772f6ffb8b25d05c \
     https://github.com/BerriAI/litellm-admin-agent/archive/5661c805ce479a0cf11b842ea133cf8d22cd7e34.tar.gz /tmp/liteadmin.tar.gz
 RUN mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -C /tmp/liteadmin && \
@@ -146,6 +154,10 @@ RUN printf '%s\n' \
       'opentelemetry-api==1.45.2 --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34' \
       'PyJWT==2.15.0 --hash=sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc56564954f8' | \
     uv pip install --python /opt/liteadmin/bin/python --upgrade --no-deps --only-binary :all: --require-hashes -r /dev/stdin && \
+    uv pip check --python /opt/liteadmin/bin/python
+RUN printf '%s\n' 'cryptography==50.0.1 --hash=sha256:5dd9bda1c12b4162f6ff568eeb5e0ff956c28d14406e875cfe8a63a2d414ff20' | \
+    OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
+    uv pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin && \
     uv pip check --python /opt/liteadmin/bin/python
 
 # Runtime stage
@@ -162,7 +174,7 @@ USER root
 RUN echo "https://packages.wolfi.dev/os" >> /etc/apk/repositories
 
 RUN for i in 1 2 3; do \
-      apk add --no-cache bash openssl libssl3 tzdata nodejs python-3.13 libsndfile libatomic libevent nginx && break; \
+      apk add --no-cache bash libssl3 openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 tzdata nodejs python-3.13 libsndfile libatomic libevent nginx && break; \
       [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
       sleep 5; \
     done
