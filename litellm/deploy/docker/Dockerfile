@@ -127,8 +127,8 @@ RUN apk del openssl-dev && \
     test "$(pkg-config --modversion openssl)" = 4.0.4 && \
     printf '%s\n' 'cryptography==50.0.0 --hash=sha256:eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9' | \
     OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
-    uv pip install --python /app/.venv/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin && \
-    uv pip check --python /app/.venv/bin/python
+    uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin && \
+    uv --no-config pip check --python /app/.venv/bin/python
 
 RUN cp -r litellm/enterprise litellm/runtime "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/litellm/"
 
@@ -148,19 +148,19 @@ ADD --checksum=sha256:4fb1847e28e2be30ba76dac94f02c4903291326516a0f4ba772f6ffb8b
     https://github.com/BerriAI/litellm-admin-agent/archive/5661c805ce479a0cf11b842ea133cf8d22cd7e34.tar.gz /tmp/liteadmin.tar.gz
 RUN mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -C /tmp/liteadmin && \
     uv venv /opt/liteadmin --python python3.13 && \
-    uv pip install --python /opt/liteadmin/bin/python --require-hashes -r /tmp/liteadmin/requirements.txt && \
-    uv pip install --python /opt/liteadmin/bin/python --no-deps /tmp/liteadmin
+    uv --no-config pip install --python /opt/liteadmin/bin/python --require-hashes -r /tmp/liteadmin/requirements.txt && \
+    uv --no-config pip install --python /opt/liteadmin/bin/python --no-deps /tmp/liteadmin
 # liteadmin has an independent environment; align these security fixes with
 # uv.lock without changing its remaining hashed dependency set.
 RUN printf '%s\n' \
       'opentelemetry-api==1.45.2 --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34' \
       'PyJWT==2.15.0 --hash=sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc56564954f8' | \
-    uv pip install --python /opt/liteadmin/bin/python --upgrade --no-deps --only-binary :all: --require-hashes -r /dev/stdin && \
-    uv pip check --python /opt/liteadmin/bin/python
+    uv --no-config pip install --python /opt/liteadmin/bin/python --upgrade --no-deps --only-binary :all: --require-hashes -r /dev/stdin && \
+    uv --no-config pip check --python /opt/liteadmin/bin/python
 RUN printf '%s\n' 'cryptography==50.0.1 --hash=sha256:5dd9bda1c12b4162f6ff568eeb5e0ff956c28d14406e875cfe8a63a2d414ff20' | \
     OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
-    uv pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin && \
-    uv pip check --python /opt/liteadmin/bin/python
+    uv --no-config pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin && \
+    uv --no-config pip check --python /opt/liteadmin/bin/python
 
 # Runtime stage
 FROM $LITELLM_RUNTIME_IMAGE AS runtime
