@@ -122,12 +122,9 @@ RUN uv pip install --python /app/.venv/bin/python --no-deps /wheels/litellm_prox
 
 # Keep the SDK's compatible cryptography release while replacing its bundled
 # OpenSSL with the reviewed system library. Do this after the native SDK build.
-RUN apk del openssl-dev && \
-    apk add --no-cache pkgconf openssl-4.0-dev=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
-    test "$(pkg-config --modversion openssl)" = 4.0.4 && \
-    printf '%s\n' 'cryptography==50.0.0 --hash=sha256:eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9' | \
-    OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
-    uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin
+RUN --mount=type=bind,from=security-wheels,source=/wheels,target=/security-wheels \
+    apk add --no-cache openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
+    uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-index /security-wheels/root/*.whl
 
 RUN cp -r litellm/enterprise litellm/runtime "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/litellm/"
 
@@ -151,15 +148,61 @@ RUN mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -
     uv --no-config pip install --python /opt/liteadmin/bin/python --no-deps /tmp/liteadmin
 # liteadmin has an independent environment; align these security fixes with
 # uv.lock without changing its remaining hashed dependency set.
-RUN printf '%s\n' \
-      'opentelemetry-api==1.45.2 --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34' \
-      'PyJWT==2.15.0 --hash=sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc56564954f8' | \
-    uv --no-config pip install --python /opt/liteadmin/bin/python --upgrade --no-deps --only-binary :all: --require-hashes -r /dev/stdin && \
+RUN --mount=type=bind,from=security-wheels,source=/wheels,target=/security-wheels \
+    uv --no-config pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-index /security-wheels/admin/*.whl && \
     uv --no-config pip check --python /opt/liteadmin/bin/python
-RUN printf '%s\n' 'cryptography==50.0.1 --hash=sha256:5dd9bda1c12b4162f6ff568eeb5e0ff956c28d14406e875cfe8a63a2d414ff20' | \
-    OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
-    uv --no-config pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin && \
-    uv --no-config pip check --python /opt/liteadmin/bin/python
+
+FROM $LITELLM_BUILD_IMAGE AS security-wheels
+USER root
+COPY --from=uvbin /uv /usr/local/bin/uv
+RUN echo "https://packages.wolfi.dev/os" >> /etc/apk/repositories && \
+    apk add --no-cache gcc rust python-3.13 python-3.13-dev pkgconf \
+      openssl-4.0-dev=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
+    test "$(pkg-config --modversion openssl)" = 4.0.4
+ADD --checksum=sha256:eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9 \
+    https://files.pythonhosted.org/packages/de/41/6cbdcf9142d00fe82836fbb51e503e58088575cf7a0fe1dbff6695bf0840/cryptography-50.0.0.tar.gz /tmp/cryptography-50.0.0.tar.gz
+ADD --checksum=sha256:5dd9bda1c12b4162f6ff568eeb5e0ff956c28d14406e875cfe8a63a2d414ff20 \
+    https://files.pythonhosted.org/packages/bb/ad/5d6702db60b1e40b41ef513b6967ff5848f307d50f8449baf1634f5908f1/cryptography-50.0.1.tar.gz /tmp/cryptography-50.0.1.tar.gz
+RUN CARGO_BUILD_JOBS=2 OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
+    uv --no-config build --wheel --python python3.13 --out-dir /wheels/root /tmp/cryptography-50.0.0.tar.gz && \
+    CARGO_BUILD_JOBS=2 OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
+    uv --no-config build --wheel --python python3.13 --out-dir /wheels/admin /tmp/cryptography-50.0.1.tar.gz
+ADD --checksum=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
+    https://files.pythonhosted.org/packages/a9/2d/610db864d7513158cebb8f36cc88e67e73bd6c7aa1905ef18d89e1281c81/opentelemetry_api-1.45.2-py3-none-any.whl /wheels/admin/opentelemetry_api-1.45.2-py3-none-any.whl
+ADD --checksum=sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc56564954f8 \
+    https://files.pythonhosted.org/packages/e8/55/40e45bf052ee8ee12a4dfd785519660f8effa7b065442b91646ec6828619/pyjwt-2.15.0-py3-none-any.whl /wheels/admin/pyjwt-2.15.0-py3-none-any.whl
+
+FROM ghcr.io/berriai/litellm@sha256:7e26f198655a9c3f5e920a3de3f99cb6a12d8e9ace2fa6259a95909f1f208dcd AS runtime-prebuilt
+ARG LITELLM_RELEASE_TAG=""
+ENV LITELLM_RELEASE_TAG=${LITELLM_RELEASE_TAG}
+USER root
+RUN --mount=type=bind,from=uvbin,source=/uv,target=/tmp/uv \
+    --mount=type=bind,from=security-wheels,source=/wheels,target=/security-wheels \
+    apk add --no-cache openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
+    /tmp/uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-index /security-wheels/root/*.whl && \
+    /tmp/uv --no-config pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-index /security-wheels/admin/*.whl && \
+    /tmp/uv --no-config pip check --python /opt/liteadmin/bin/python
+COPY --chown=65532:65532 litellm/litellm_core_utils/tool_fields.py /app/.venv/lib/python3.13/site-packages/litellm/litellm_core_utils/tool_fields.py
+COPY --chown=65532:65532 litellm/proxy/common_request_processing.py /app/.venv/lib/python3.13/site-packages/litellm/proxy/common_request_processing.py
+RUN /app/.venv/bin/python - <<'PYRECORD'
+import base64
+import csv
+import hashlib
+from importlib.metadata import distribution
+from pathlib import Path
+
+dist = distribution("litellm")
+record = next(Path(dist.locate_file(p)) for p in dist.files if str(p).endswith(".dist-info/RECORD"))
+rows = list(csv.reader(record.open(newline="")))
+for row in rows:
+    if row[0] in ("litellm/litellm_core_utils/tool_fields.py", "litellm/proxy/common_request_processing.py"):
+        content = Path(dist.locate_file(row[0])).read_bytes()
+        row[1] = "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=").decode()
+        row[2] = str(len(content))
+with record.open("w", newline="") as output:
+    csv.writer(output).writerows(rows)
+PYRECORD
+USER 65532:65532
 
 # Runtime stage
 FROM $LITELLM_RUNTIME_IMAGE AS runtime
