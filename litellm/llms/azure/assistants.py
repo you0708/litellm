@@ -1,5 +1,5 @@
 from collections.abc import Coroutine, Iterable
-from typing import Any, Final, Literal, TypedDict
+from typing import Final, Literal, TypedDict
 
 import httpx
 from openai import AsyncAzureOpenAI, AzureOpenAI
@@ -160,7 +160,7 @@ class AzureAssistantsAPI(BaseAzureLLM):
         timeout: float | httpx.Timeout,
         max_retries: int | None,
         client=None,
-        aget_assistants=None,
+        aget_assistants: bool | None = None,
         litellm_params: dict | None = None,
     ):
         if aget_assistants is not None and aget_assistants is True:
@@ -390,7 +390,7 @@ class AzureAssistantsAPI(BaseAzureLLM):
         timeout: float | httpx.Timeout,
         max_retries: int | None,
         client=None,
-        aget_messages=None,
+        aget_messages: bool | None = None,
         litellm_params: dict | None = None,
     ):
         if aget_messages is not None and aget_messages is True:
@@ -505,7 +505,7 @@ class AzureAssistantsAPI(BaseAzureLLM):
         max_retries: int | None,
         messages: Iterable[OpenAICreateThreadParamsMessage] | None,
         client=None,
-        acreate_thread=None,
+        acreate_thread: bool | None = None,
         litellm_params: dict | None = None,
     ):
         """
@@ -625,7 +625,7 @@ class AzureAssistantsAPI(BaseAzureLLM):
         timeout: float | httpx.Timeout,
         max_retries: int | None,
         client=None,
-        aget_thread=None,
+        aget_thread: bool | None = None,
         litellm_params: dict | None = None,
     ):
         if aget_thread is not None and aget_thread is True:
@@ -715,7 +715,8 @@ class AzureAssistantsAPI(BaseAzureLLM):
         event_handler: AssistantEventHandler | None,
         litellm_params: dict | None = None,
     ) -> AsyncAssistantStreamManager[AsyncAssistantEventHandler]:
-        data: Final[dict[str, Any]] = {
+        stream_fn: Final = client.beta.threads.runs.stream
+        base_data: Final[_RunThreadStreamData] = {
             "thread_id": thread_id,
             "assistant_id": assistant_id,
             "additional_instructions": additional_instructions,
@@ -725,8 +726,8 @@ class AzureAssistantsAPI(BaseAzureLLM):
             "tools": tools,
         }
         if event_handler is not None:
-            data["event_handler"] = event_handler
-        return client.beta.threads.runs.stream(**data)
+            return stream_fn(**base_data, event_handler=event_handler)
+        return stream_fn(**base_data)
 
     def run_thread_stream(
         self,
@@ -820,7 +821,7 @@ class AzureAssistantsAPI(BaseAzureLLM):
         timeout: float | httpx.Timeout,
         max_retries: int | None,
         client=None,
-        arun_thread=None,
+        arun_thread: bool | None = None,
         event_handler: AssistantEventHandler | None = None,
         litellm_params: dict | None = None,
     ):
@@ -940,7 +941,7 @@ class AzureAssistantsAPI(BaseAzureLLM):
         max_retries: int | None,
         create_assistant_data: dict,
         client=None,
-        async_create_assistants=None,
+        async_create_assistants: bool | None = None,
         litellm_params: dict | None = None,
     ):
         if async_create_assistants is not None and async_create_assistants is True:
