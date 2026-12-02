@@ -4112,7 +4112,7 @@ async def test_aresponses_background_stream_hands_the_response_id_to_the_client_
     ],
 )
 @pytest.mark.asyncio
-async def test_aresponses_stream_keeps_holding_lifecycle_events_until_output_off_the_eligible_background_route(
+async def test_aresponses_stream_holds_lifecycle_events_only_while_recovery_can_take_over(
     respx_mock: respx.MockRouter,
     monkeypatch: pytest.MonkeyPatch,
     litellm_params: dict[str, object],
@@ -4135,7 +4135,7 @@ async def test_aresponses_stream_keeps_holding_lifecycle_events_until_output_off
     output_may_start.set()
     events: Final = [await first, *[event async for event in stream]]
 
-    assert arrived_before_output is False
+    assert arrived_before_output is (fallbacks is None)
     assert upstream_paused.is_set()
     assert [event.type for event in events] == [
         "response.created",

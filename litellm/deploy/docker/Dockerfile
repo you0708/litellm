@@ -187,6 +187,7 @@ RUN --mount=type=bind,from=uvbin,source=/uv,target=/tmp/uv \
     /tmp/uv --no-config pip check --python /opt/liteadmin/bin/python
 COPY --chown=65532:65532 litellm/litellm_core_utils/tool_fields.py /app/.venv/lib/python3.13/site-packages/litellm/litellm_core_utils/tool_fields.py
 COPY --chown=65532:65532 litellm/proxy/common_request_processing.py /app/.venv/lib/python3.13/site-packages/litellm/proxy/common_request_processing.py
+COPY --chown=65532:65532 litellm/router_rust/invoke/streaming.py /app/.venv/lib/python3.13/site-packages/litellm/router_rust/invoke/streaming.py
 RUN /app/.venv/bin/python - <<'PYRECORD'
 import base64
 import csv
@@ -198,7 +199,8 @@ dist = distribution("litellm")
 record = next(Path(dist.locate_file(p)) for p in dist.files if str(p).endswith(".dist-info/RECORD"))
 rows = list(csv.reader(record.open(newline="")))
 for row in rows:
-    if row[0] in ("litellm/litellm_core_utils/tool_fields.py", "litellm/proxy/common_request_processing.py"):
+    if row[0] in ("litellm/litellm_core_utils/tool_fields.py", "litellm/proxy/common_request_processing.py",
+                   "litellm/router_rust/invoke/streaming.py"):
         content = Path(dist.locate_file(row[0])).read_bytes()
         row[1] = "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=").decode()
         row[2] = str(len(content))

@@ -1936,6 +1936,26 @@ def wrap_responses_stream(  # noqa: C901  # one function per Python wrapper it p
         return not attempt.can_fall_back()
 
     async def stream_with_fallbacks() -> AsyncGenerator[object, None]:
+        from litellm.router_utils.fallback_event_handlers import (
+            fallback_lookup_groups,
+            fallbacks_disabled_for_request,
+            get_fallback_model_group_for_lookup_groups,
+        )
+
+        policy: Final = attempt.policy()
+        context_window_fallbacks: Final = attempt.request.get(
+            "context_window_fallbacks", attempt.core.settings().context_window_fallbacks
+        )
+        context_window_targets, _ = get_fallback_model_group_for_lookup_groups(
+            cast("Sequence[Mapping[str, list[str]]]", context_window_fallbacks or ()),
+            fallback_lookup_groups(attempt.request, attempt.routed or attempt.group),
+        )
+        hold_pre_output: Final = (
+            policy.get("can_retry") is True
+            or policy.get("can_fall_back") is True
+            or (bool(context_window_targets) and not fallbacks_disabled_for_request(attempt.request))
+            or attempt.explain_failure is not None
+        )
         held: tuple[object, ...] = ()  # rebind-ok: flushed at first output, dropped on fallback
         response_id_exposed = False  # rebind-ok: set once, before an early-released event is yielded
         output_started = False  # rebind-ok: set at the first event that is not held
@@ -1947,7 +1967,12 @@ def wrap_responses_stream(  # noqa: C901  # one function per Python wrapper it p
             ):
                 if not response_id_exposed and background_stream_can_release(item):
                     response_id_exposed = True
-                if not output_started and not response_id_exposed and _responses_stream_holds_event(item, len(held)):
+                if (
+                    hold_pre_output
+                    and not output_started
+                    and not response_id_exposed
+                    and _responses_stream_holds_event(item, len(held))
+                ):
                     held = (*held, item)
                     continue
                 for held_event in held:
