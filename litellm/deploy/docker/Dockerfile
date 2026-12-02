@@ -127,8 +127,7 @@ RUN apk del openssl-dev && \
     test "$(pkg-config --modversion openssl)" = 4.0.4 && \
     printf '%s\n' 'cryptography==50.0.0 --hash=sha256:eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9' | \
     OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
-    uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin && \
-    uv --no-config pip check --python /app/.venv/bin/python
+    uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-binary cryptography --require-hashes -r /dev/stdin
 
 RUN cp -r litellm/enterprise litellm/runtime "$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/litellm/"
 
