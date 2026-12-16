@@ -62,7 +62,7 @@ RUN apk add --no-cache \
     openssl \
     libssl3 \
     openssl-dev \
-    nodejs \
+    nodejs-26=26.15.0-r1 \
     npm \
     libsndfile
 
@@ -175,14 +175,17 @@ ADD --checksum=sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc5656
 ADD --checksum=sha256:3d0612c1d1e7fd52371329f466b0de4a84ffb57fc082b546b9d90657ce77b835 \
     https://files.pythonhosted.org/packages/6c/9b/62a54478970a9a56b08cef0fb95d8fd1ae22f4859565bcb3fea0395ed92d/semver-3.1.3-py3-none-any.whl /wheels/root/semver-3.1.3-py3-none-any.whl
 
+ADD --checksum=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979 \
+    https://files.pythonhosted.org/packages/68/66/870b527908a06c7ec0e91239bd2c4d0bb22921efd4f915428b4e47d461a6/filelock-4.3.0-py3-none-any.whl /wheels/root/filelock-4.3.0-py3-none-any.whl
+
 FROM ghcr.io/berriai/litellm@sha256:7e26f198655a9c3f5e920a3de3f99cb6a12d8e9ace2fa6259a95909f1f208dcd AS runtime-prebuilt
 ARG LITELLM_RELEASE_TAG=""
 ENV LITELLM_RELEASE_TAG=${LITELLM_RELEASE_TAG}
 USER root
 RUN --mount=type=bind,from=uvbin,source=/uv,target=/tmp/uv \
     --mount=type=bind,from=security-wheels,source=/wheels,target=/security-wheels \
-    apk add --no-cache glibc-2.44=2.44-r31 glibc-2.44-locale-posix=2.44-r31 ld-linux-2.44=2.44-r31 libcrypt1-2.44=2.44-r31 \
-      openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
+    apk add --no-cache glibc-2.44=2.44-r31 glibc-2.44-locale-posix=2.44-r31 ld-linux-2.44=2.44-r31 libcrypt1-2.44=2.44-r31 sqlite-libs=3.55.0-r0 \
+      nodejs-26=26.15.0-r1 openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
     /tmp/uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-index /security-wheels/root/*.whl && \
     /tmp/uv --no-config pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-index /security-wheels/admin/*.whl && \
     /tmp/uv --no-config pip check --python /opt/liteadmin/bin/python
@@ -224,8 +227,8 @@ USER root
 RUN echo "https://packages.wolfi.dev/os" >> /etc/apk/repositories
 
 RUN for i in 1 2 3; do \
-      apk add --no-cache glibc-2.44=2.44-r31 glibc-2.44-locale-posix=2.44-r31 ld-linux-2.44=2.44-r31 libcrypt1-2.44=2.44-r31 \
-        bash libssl3 openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 tzdata nodejs python-3.13 libsndfile libatomic libevent nginx && break; \
+      apk add --no-cache glibc-2.44=2.44-r31 glibc-2.44-locale-posix=2.44-r31 ld-linux-2.44=2.44-r31 libcrypt1-2.44=2.44-r31 sqlite-libs=3.55.0-r0 \
+        bash libssl3 openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 tzdata nodejs-26=26.15.0-r1 python-3.13 libsndfile libatomic libevent nginx && break; \
       [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
       sleep 5; \
     done
