@@ -62,7 +62,7 @@ RUN apk add --no-cache \
     openssl \
     libssl3 \
     openssl-dev \
-    nodejs-26=26.15.0-r1 \
+    nodejs-26=26.15.1-r0 \
     npm \
     libsndfile
 
@@ -185,7 +185,7 @@ USER root
 RUN --mount=type=bind,from=uvbin,source=/uv,target=/tmp/uv \
     --mount=type=bind,from=security-wheels,source=/wheels,target=/security-wheels \
     apk add --no-cache glibc-2.44=2.44-r31 glibc-2.44-locale-posix=2.44-r31 ld-linux-2.44=2.44-r31 libcrypt1-2.44=2.44-r31 sqlite-libs=3.55.0-r0 \
-      nodejs-26=26.15.0-r1 openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
+      nodejs-26=26.15.1-r0 openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
     /tmp/uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-index /security-wheels/root/*.whl && \
     /tmp/uv --no-config pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-index /security-wheels/admin/*.whl && \
     /tmp/uv --no-config pip check --python /opt/liteadmin/bin/python
@@ -228,7 +228,7 @@ RUN echo "https://packages.wolfi.dev/os" >> /etc/apk/repositories
 
 RUN for i in 1 2 3; do \
       apk add --no-cache glibc-2.44=2.44-r31 glibc-2.44-locale-posix=2.44-r31 ld-linux-2.44=2.44-r31 libcrypt1-2.44=2.44-r31 sqlite-libs=3.55.0-r0 \
-        bash libssl3 openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 tzdata nodejs-26=26.15.0-r1 python-3.13 libsndfile libatomic libevent nginx && break; \
+        bash libssl3 openssl-4.0=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 tzdata nodejs-26=26.15.1-r0 python-3.13 libsndfile libatomic libevent nginx && break; \
       [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
       sleep 5; \
     done
