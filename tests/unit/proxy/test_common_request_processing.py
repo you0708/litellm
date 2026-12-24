@@ -7812,6 +7812,71 @@ async def test_messages_stream_start_keeps_the_upstream_model_when_the_global_op
 
 
 class TestStreamingClientDisconnectLogging:
+    @pytest.mark.parametrize("metadata", [None, {"tags": ["preserved"]}])
+    @pytest.mark.parametrize("litellm_params", [None, "invalid", [], {"metadata": {"tags": ["nested"]}}])
+    @pytest.mark.asyncio
+    async def test_record_streaming_client_disconnect_normalizes_non_mapping_containers(
+        self, metadata: dict[str, object] | None, litellm_params: object
+    ) -> None:
+        from litellm.proxy.common_request_processing import _record_streaming_client_disconnect_if_needed
+
+        details: Final = {"metadata": copy.deepcopy(metadata), "litellm_params": copy.deepcopy(litellm_params)}
+        request_data: Final = {
+            "metadata": copy.deepcopy(metadata),
+            "litellm_params": copy.deepcopy(litellm_params),
+            "litellm_logging_obj": SimpleNamespace(model_call_details=details),
+        }
+
+        recorded: Final = await _record_streaming_client_disconnect_if_needed(
+            None, request_data, client_disconnected=True
+        )
+
+        assert recorded is True
+        for container in (request_data, details):
+            for value in (container["metadata"], container["litellm_params"]["metadata"]):
+                assert value["client_disconnected"] is True
+                assert value["error_information"] == {
+                    "error_code": "499",
+                    "error_message": "Client disconnected the request",
+                    "error_class": "ClientDisconnected",
+                }
+            if isinstance(metadata, dict):
+                assert container["metadata"]["tags"] == ["preserved"]
+            if isinstance(litellm_params, dict):
+                assert container["litellm_params"]["metadata"]["tags"] == ["nested"]
+
+    @pytest.mark.asyncio
+    async def test_disconnect_cleanup_with_null_logged_params_preserves_the_upstream_error_and_closes_stream(self):
+        closed: Final = asyncio.Event()
+
+        async def chunks() -> AsyncGenerator[str, None]:
+            try:
+                yield "provider output"
+            finally:
+                closed.set()
+
+        response: Final = chunks()
+        await anext(response)
+        request_data: Final = {
+            "metadata": None,
+            "litellm_params": None,
+            "litellm_logging_obj": SimpleNamespace(model_call_details={"metadata": None, "litellm_params": None}),
+        }
+
+        async def fail_and_cleanup() -> None:
+            try:
+                raise RuntimeError("original upstream failure")
+            finally:
+                await ProxyBaseLLMRequestProcessing.finalize_streaming_generator_cleanup(
+                    None, request_data, response, client_disconnected=True
+                )
+
+        with pytest.raises(RuntimeError, match="original upstream failure"):
+            await fail_and_cleanup()
+
+        assert closed.is_set()
+        assert request_data["metadata"]["error_information"]["error_code"] == "499"
+
     @pytest.mark.asyncio
     async def test_record_streaming_client_disconnect_sets_error_information(self):
         from litellm.proxy.common_request_processing import (

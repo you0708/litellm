@@ -3,12 +3,14 @@
 Routers get a default category when they are included, and a route that differs from its router declares its own.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from copy import copy
 from enum import Enum
 from typing import Final
 
-from fastapi import APIRouter, FastAPI, params
+from fastapi import APIRouter, FastAPI, params, routing
 from fastapi.routing import APIRoute
+from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
 ROUTE_CATEGORY_KEY: Final = "x-litellm-route-category"
@@ -46,14 +48,39 @@ def mark_routes(routes: Iterable[BaseRoute], category: RouteCategory) -> None:
             route.openapi_extra = {**(route.openapi_extra or {}), **route_category(category)}
 
 
+def flat_routes(routes: Iterable[BaseRoute]) -> Iterator[BaseRoute]:
+    """Expose FastAPI's effective paths and dependencies to LiteLLM's per-route policies."""
+    for route in routes:
+        if not hasattr(route, "original_router"):
+            yield route
+            continue
+        for context in routing.iter_route_contexts([route]):
+            original = context.original_route
+            effective = copy(original)
+            # FastAPI resolves dependencies, prefixes, and the ASGI handler per inclusion.
+            for key in vars(original):
+                if hasattr(context, key):
+                    setattr(effective, key, getattr(context, key))
+            yield effective
+
+
+def restrict_routes(app: Starlette, allowed: Callable[[BaseRoute], bool]) -> None:
+    """Apply the component's policies to existing and subsequently loaded routes."""
+    app.state.component_route_filters = (*getattr(app.state, "component_route_filters", ()), allowed)
+    app.router.routes = [route for route in flat_routes(app.router.routes) if allowed(route)]
+
+
 def include_router(
     app: FastAPI,
     router: APIRouter,
-    category: RouteCategory,
+    category: RouteCategory | None,
     *,
     prefix: str = "",
     dependencies: Sequence[params.Depends] | None = None,
 ) -> None:
-    before: Final = frozenset(map(id, app.router.routes))
+    start: Final = len(app.router.routes)
     app.include_router(router, prefix=prefix, dependencies=dependencies)
-    mark_routes((route for route in app.router.routes if id(route) not in before), category)
+    added: Final = tuple(flat_routes(app.router.routes[start:]))
+    app.router.routes[start:] = added
+    if category is not None:
+        mark_routes(added, category)

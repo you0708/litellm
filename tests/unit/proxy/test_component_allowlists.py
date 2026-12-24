@@ -20,7 +20,7 @@ from itertools import chain
 from typing import Final, Literal, NoReturn
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.routing import APIRoute
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -60,6 +60,7 @@ from litellm.proxy._lazy_features import LazyFeature, _lazy_routes, attach_lazy_
 from litellm.proxy._types import LitellmUserRoles, UserAPIKeyAuth
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
 from litellm.proxy.proxy_server import app
+from litellm.proxy.route_metadata import restrict_routes
 from litellm.proxy.ui_crud_endpoints import wrapped_endpoints
 from litellm.runtime.backend.routes.allowlist import BACKEND_MOUNT_PATHS
 
@@ -567,3 +568,62 @@ def test_admin_mcp_survives_only_management_component_lifespans(
             assert response.status_code == expected_status, response.text
             if response.status_code == 200:
                 assert response.json()["result"]["serverInfo"]["name"] == "litellm-admin-mcp"
+
+
+@pytest.mark.parametrize(
+    ("component", "kept", "removed"),
+    [(_gateway_lifespan, "/v1/responses", "/model/new"), (_backend_lifespan, "/model/new", "/v1/responses")],
+)
+def test_split_filters_included_routes_without_losing_parent_authentication(component, kept, removed) -> None:
+    def authorize(request: Request) -> None:
+        if request.headers.get("authorization") != "fixture":
+            raise HTTPException(status_code=401)
+
+    child = APIRouter()
+
+    @child.post("/responses")
+    @child.post("/other")
+    async def respond() -> str:
+        return "ok"
+
+    routes = APIRouter()
+    routes.include_router(child, prefix="/v1")
+    routes.add_api_route("/model/new", respond, methods=["POST"])
+    application = FastAPI()
+    application.include_router(routes, dependencies=[Depends(authorize)])
+    application.router.lifespan_context = partial(component, lifespan=application.router.lifespan_context)
+    with TestClient(application) as client:
+        assert client.post(kept).status_code == 401
+        assert client.post(kept, headers={"authorization": "fixture"}).json() == "ok"
+        assert client.post(removed, headers={"authorization": "fixture"}).status_code == 404
+        assert client.post("/v1/other", headers={"authorization": "fixture"}).status_code == 404
+
+    unfiltered = FastAPI()
+    unfiltered.include_router(routes)
+    with TestClient(unfiltered) as client:
+        assert client.post(removed).status_code == 200
+
+
+def test_late_feature_cannot_restore_a_route_excluded_by_either_filter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LITELLM_DISABLE_LAZY_ROUTES", raising=False)
+    application = FastAPI()
+    router = APIRouter()
+
+    @router.get("/v1/models")
+    @router.get("/v1/chat/completions")
+    @router.get("/model/info")
+    def read() -> str:
+        return "ok"
+
+    def register(application: FastAPI, module: object) -> None:
+        application.include_router(router)
+
+    feature = LazyFeature("models", __name__, ("/v1/models",), register_fn=register)
+    attach_lazy_features(application, (feature,))
+    application.router.lifespan_context = partial(_gateway_lifespan, lifespan=application.router.lifespan_context)
+    with TestClient(application) as client:
+        restrict_routes(application, lambda route: getattr(route, "path", None) != "/v1/chat/completions")
+        assert client.get("/v1/models").json() == "ok"
+        assert client.get("/model/info").status_code == 404
+        assert client.get("/v1/chat/completions").status_code == 404
+        assert client.get("/v1/models").json() == "ok"

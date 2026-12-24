@@ -8,6 +8,7 @@ from typing import Final
 
 from starlette.routing import BaseRoute, Route
 
+from litellm.proxy.route_metadata import flat_routes
 from litellm.types.passthrough_endpoints.pass_through_endpoints import LITELLM_PASS_THROUGH_ENDPOINT_MARKER
 
 HOT_ROUTE_PATHS: Final[frozenset[str]] = frozenset(
@@ -30,7 +31,7 @@ def _is_hot(route: BaseRoute) -> bool:
 
 
 def hot_routes_first(routes: Sequence[BaseRoute]) -> list[BaseRoute]:  # mutable-ok: assigned to Router.routes, a list
-    return sorted(routes, key=lambda route: not _is_hot(route))
+    return sorted(flat_routes(routes), key=lambda route: not _is_hot(route))
 
 
 BUILTIN_PREFIX_CLAIM: Final[re.Pattern[str]] = re.compile(r"^(/[^{}]+/)\{[A-Za-z_][A-Za-z0-9_]*:path\}$")

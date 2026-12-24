@@ -950,7 +950,8 @@ class TestLiteLLMCompletionResponsesConfig:
         assert hasattr(responses_api_response, "_hidden_params")
         assert responses_api_response._hidden_params == {}
 
-    def test_transform_chat_completion_response_restores_namespace_tool_call(self):
+    @pytest.mark.parametrize("namespace", ["collaboration", "collaboration__"])
+    def test_transform_chat_completion_response_restores_namespace_tool_call(self, namespace: str):
         tool_call_id = "call_namespace_restore"
         chat_completion_response = ModelResponse(
             id="test-response-id",
@@ -987,7 +988,7 @@ class TestLiteLLMCompletionResponsesConfig:
                         "tools": [
                             {
                                 "type": "namespace",
-                                "name": "collaboration",
+                                "name": namespace,
                                 "tools": [
                                     {
                                         "type": "function",
@@ -1010,11 +1011,13 @@ class TestLiteLLMCompletionResponsesConfig:
         tool_calls = [item for item in responses_api_response.output if item.type == "function_call"]
         assert len(tool_calls) == 1
         assert tool_calls[0].name == "spawn_agent"
-        assert tool_calls[0].namespace == "collaboration"
+        assert tool_calls[0].namespace == namespace
         assert tool_calls[0].arguments == '{"message":"hello"}'
 
-    def test_namespace_member_past_64_characters_round_trips_through_a_chat_name_within_64(self):
-        namespace = "mcp__codex_apps__codex_document_control"
+    @pytest.mark.parametrize(
+        "namespace", ["mcp__codex_apps__codex_document_control", "mcp__codex_apps__codex_document_control__"]
+    )
+    def test_namespace_member_past_64_characters_round_trips_through_a_chat_name_within_64(self, namespace: str):
         member = "_get_document_tool_schemas"
         sibling = "_get_document_tool_schemas_v2"
         request_tools = [
@@ -1190,6 +1193,19 @@ class TestLiteLLMCompletionResponsesConfig:
                     },
                 ]
             )
+
+    def test_namespace_separator_aliases_are_rejected_when_their_chat_tool_names_collide(self) -> None:
+        tools: Final = [
+            {
+                "type": "namespace",
+                "name": namespace,
+                "tools": [{"type": "function", "name": "run", "parameters": {"type": "object"}}],
+            }
+            for namespace in ("functions", "functions__")
+        ]
+
+        with pytest.raises(litellm.BadRequestError, match="Flattened namespace tools share a name: functions__run"):
+            LiteLLMCompletionResponsesConfig.transform_responses_api_tools_to_chat_completion_tools(tools=tools)
 
     def test_transform_chat_completion_response_deferred_top_level_tool_call_has_namespace_equal_to_name(self):
         """A deferred top-level function (defer_loading=True) comes back with namespace == name,
@@ -3482,12 +3498,13 @@ class TestToolTransformation:
 
         assert "web_search_options" not in result
 
-    def test_transform_nested_namespace_tools_to_function_tools(self):
+    @pytest.mark.parametrize("namespace", ["collaboration", "collaboration__"])
+    def test_transform_nested_namespace_tools_to_function_tools(self, namespace: str):
         """Codex Responses namespace tools contain nested functions that chat
         providers need as flattened function names."""
         namespace_tool = {
             "type": "namespace",
-            "name": "collaboration",
+            "name": namespace,
             "description": "Multi-agent tools",
             "tools": [
                 {
@@ -3546,14 +3563,15 @@ class TestToolTransformation:
 
         assert "mcp__everything__get_sum" in json.dumps(result_tools)
 
-    def test_function_call_echo_requalifies_namespace_tool_name(self):
+    @pytest.mark.parametrize("namespace", ["mcp__everything", "mcp__everything__"])
+    def test_function_call_echo_requalifies_namespace_tool_name(self, namespace: str):
         """Codex echoes restored history items as short name plus namespace; the
         outbound chat tool_call must use the flattened name the provider was given."""
         messages = LiteLLMCompletionResponsesConfig._transform_responses_api_function_call_to_chat_completion_message(
             function_call={
                 "type": "function_call",
                 "name": "get_sum",
-                "namespace": "mcp__everything",
+                "namespace": namespace,
                 "call_id": "call_1",
                 "arguments": '{"a": 21, "b": 21}',
             }
@@ -5214,7 +5232,8 @@ class TestEnsureOutputItemContentPartAdded:
         assert events[1].part.type == "output_text"
         assert iterator.sent_content_part_added_event is True
 
-    def test_streaming_namespace_tool_calls_restore_responses_namespace(self):
+    @pytest.mark.parametrize("namespace", ["collaboration", "collaboration__"])
+    def test_streaming_namespace_tool_calls_restore_responses_namespace(self, namespace: str):
         """Flattened chat-completion namespace tool calls must stream back as
         Responses function calls with name + namespace split."""
         iterator = self._make_iterator()
@@ -5222,7 +5241,7 @@ class TestEnsureOutputItemContentPartAdded:
             "tools": [
                 {
                     "type": "namespace",
-                    "name": "collaboration",
+                    "name": namespace,
                     "tools": [
                         {
                             "type": "function",
@@ -5253,7 +5272,7 @@ class TestEnsureOutputItemContentPartAdded:
 
         added = iterator._pending_tool_events[0]
         assert added.item.name == "spawn_agent"
-        assert added.item.namespace == "collaboration"
+        assert added.item.namespace == namespace
 
     def test_streaming_nested_custom_tool_call_comes_back_as_custom_tool_call(self):
         from litellm.responses.litellm_completion_transformation.custom_tools import extract_custom_tool_names

@@ -20,7 +20,7 @@ from fastapi.routing import APIRoute
 from pydantic import TypeAdapter
 from starlette.routing import compile_path
 
-from litellm.proxy.route_metadata import RouteCategory, category_of
+from litellm.proxy.route_metadata import RouteCategory, category_of, flat_routes
 
 if TYPE_CHECKING:
     from starlette.routing import BaseRoute
@@ -86,7 +86,7 @@ _ROUTE_TABLE: Final = TypeAdapter(tuple[DataplaneRoute, ...])
 def unmarked_routes(routes: Iterable["BaseRoute"]) -> tuple[UnmarkedRoute, ...]:
     return tuple(
         UnmarkedRoute(route.path, f"{route.endpoint.__module__}.{route.endpoint.__qualname__}")
-        for route in routes
+        for route in flat_routes(routes)
         if isinstance(route, APIRoute) and category_of(route) is None
     )
 
@@ -96,7 +96,7 @@ def route_table(routes: Iterable["BaseRoute"]) -> tuple[DataplaneRoute, ...]:
         sorted(
             {
                 DataplaneRoute(route.path, tuple(sorted(route.methods)), category)
-                for route in routes
+                for route in flat_routes(routes)
                 if isinstance(route, APIRoute) and (category := category_of(route)) is not None
             },
             key=lambda entry: (entry.path, entry.methods),

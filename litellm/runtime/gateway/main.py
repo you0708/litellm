@@ -35,6 +35,7 @@ from gateway.routes.allowlist import (
 )
 from litellm.proxy.common_utils.openapi_route import proxy_documentation_route_name
 from litellm.proxy.proxy_server import app
+from litellm.proxy.route_metadata import restrict_routes
 
 
 def _is_gateway_route(route) -> bool:
@@ -75,7 +76,7 @@ async def _gateway_lifespan(
             state: Final = await startup.enter_async_context(lifespan(app_))
         finally:
             configure_pool_budget_from_settings.reset(token)
-        app_.router.routes = [r for r in app_.router.routes if _is_gateway_route(r)]
+        restrict_routes(app_, _is_gateway_route)
         yield state if state is not None else {}
 
 

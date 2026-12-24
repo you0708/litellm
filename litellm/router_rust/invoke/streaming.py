@@ -2540,6 +2540,28 @@ def _open_responses_stream(
     return wrapper
 
 
+def _responses_should_hold_lifecycle(attempt: StreamAttempt) -> bool:
+    policy: Final = attempt.policy()
+    if attempt.explain_failure is not None or any(
+        policy.get(flag) is True for flag in ("can_retry", "can_fall_back", "refusal_fallback")
+    ):
+        return True
+    if policy.get("context_window_fallback") is not True:
+        return False
+    # At depth zero the Rust policy also matches an explicitly empty window chain.
+    from litellm.router_utils.fallback_event_handlers import (
+        fallback_lookup_groups,
+        get_fallback_model_group_for_lookup_groups,
+    )
+
+    chains: Final = attempt.request.get("context_window_fallbacks", attempt.core.settings().context_window_fallbacks)
+    targets, _ = get_fallback_model_group_for_lookup_groups(
+        cast("Sequence[Mapping[str, list[str]]]", chains or ()),
+        fallback_lookup_groups(attempt.request, attempt.routed or attempt.group),
+    )
+    return bool(targets)
+
+
 def wrap_responses_stream(  # noqa: C901  # one function per Python wrapper it ports
     attempt: StreamAttempt,
     response: BaseResponsesAPIStreamingIterator,
@@ -2570,8 +2592,9 @@ def wrap_responses_stream(  # noqa: C901  # one function per Python wrapper it p
     async def stream_with_fallbacks() -> AsyncGenerator[object, None]:
         held: tuple[object, ...] = ()  # rebind-ok: flushed at first output, dropped on fallback
         response_id_exposed = False  # rebind-ok: set once, before an early-released event is yielded
-        output_started = False  # rebind-ok: set at the first event that is not held
+        output_started = False  # rebind-ok: set at the first event beyond the lifecycle prelude
         try:
+            hold_pre_output: Final = _responses_should_hold_lifecycle(attempt)
             source: Final = cast("AsyncIterator[object]", source_iterator)  # cast-ok: an async stream
             items: Final = (
                 _until_first_output(source, deadline, is_model_output, expired)
@@ -2591,7 +2614,11 @@ def wrap_responses_stream(  # noqa: C901  # one function per Python wrapper it p
                     and not response_id_exposed
                     and _responses_holds_before_output(item, len(held), is_model_output if first_output_timed else None)
                 ):
-                    held = (*held, item)
+                    if hold_pre_output:
+                        held = (*held, item)
+                    else:
+                        # A lifecycle event can reach the client without committing model output.
+                        yield item
                     continue
                 for held_event in held:
                     yield held_event

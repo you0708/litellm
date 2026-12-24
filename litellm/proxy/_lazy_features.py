@@ -25,7 +25,7 @@ from starlette.types import ASGIApp, Lifespan, Receive, Scope, Send
 
 from litellm._logging import verbose_proxy_logger
 from litellm.litellm_core_utils.core_helpers import has_attributes, require_attributes
-from litellm.proxy.route_metadata import RouteCategory, include_router, mark_routes
+from litellm.proxy.route_metadata import RouteCategory, flat_routes, include_router, mark_routes
 from litellm.proxy.route_priority import (
     builtin_pass_through_routes_first,
     configured_pass_through_routes_first,
@@ -79,7 +79,7 @@ def _include_router(
     router_of: Callable[[object], "APIRouter"] = _module_router,
 ) -> Callable[["FastAPI", object], None]:
     def _register(app: "FastAPI", module: object) -> None:
-        app.include_router(router_of(module))
+        include_router(app, router_of(module), None)
 
     return _register
 
@@ -96,8 +96,8 @@ def _include_skill_hub(app: "FastAPI", module: object) -> None:
     from litellm.proxy.discovery_endpoints.skill_scanning import router as scan_router
 
     _include_router()(app, module)
-    app.include_router(router)
-    app.include_router(scan_router)
+    include_router(app, router, None)
+    include_router(app, scan_router, None)
 
 
 @dataclass(frozen=True)
@@ -632,7 +632,14 @@ def _lazy_lock(app: "FastAPI", module_path: str) -> asyncio.Lock:
 
 def register_feature_routes(app: "FastAPI", feat: LazyFeature, module: object) -> tuple[BaseRoute, ...]:
     routes_before: Final = frozenset(id(route) for route in app.router.routes)
-    feat.register_fn(app, module)
+    filters: Final[tuple[Callable[[BaseRoute], bool], ...]] = getattr(app.state, "component_route_filters", ())
+    try:
+        feat.register_fn(app, module)
+    finally:
+        if filters:
+            app.router.routes[:] = [
+                route for route in flat_routes(app.router.routes) if all(allowed(route) for allowed in filters)
+            ]
     added: Final = tuple(route for route in app.router.routes if id(route) not in routes_before)
     if feat.route_category is not None:
         mark_routes(added, feat.route_category)
@@ -640,8 +647,13 @@ def register_feature_routes(app: "FastAPI", feat: LazyFeature, module: object) -
 
 
 def _register_feature(app: "FastAPI", feat: LazyFeature, module: object, features: tuple[LazyFeature, ...]) -> None:
+    added: Final = register_feature_routes(app, feat, module)
+    present: Final = frozenset(id(route) for route in app.router.routes)
     lazy_routes: Final[Mapping[str, tuple[BaseRoute, ...]]] = MappingProxyType(
-        {**_lazy_routes(app), feat.module_path: register_feature_routes(app, feat, module)}
+        {
+            **{key: tuple(r for r in routes if id(r) in present) for key, routes in _lazy_routes(app).items()},
+            feat.module_path: added,
+        }
     )
     app.state.lazy_routes = lazy_routes  # rebind-ok: the app owns the record of which routes each feature added
     app.router.routes[:] = _route_table(  # rebind-ok: the app owns its route table

@@ -580,6 +580,17 @@ def _apply_client_disconnect_to_logged_metadata(params: dict[str, object]) -> No
         _apply_client_disconnect_metadata(litellm_metadata)
 
 
+def _logged_litellm_params(
+    container: dict[str, object],  # mutable-ok: normalize the shared carrier before the spend logger reads it
+) -> dict[str, object]:  # mutable-ok: caller and spend logger share this writable carrier
+    params: Final = container.get("litellm_params")
+    if is_str_keyed_dict(params):
+        return params
+    normalized: Final[dict[str, object]] = {}  # mutable-ok: the spend logger shares this writable request metadata
+    container["litellm_params"] = normalized  # rebind-ok: replace a missing or non-mapping metadata carrier
+    return normalized
+
+
 async def _record_streaming_client_disconnect_if_needed(
     request: Request | None,
     request_data: dict,
@@ -600,13 +611,11 @@ async def _record_streaming_client_disconnect_if_needed(
     if isinstance(logging_obj, LiteLLMLoggingObj) and logging_obj.stream_success_refused:
         return True
     if logging_obj is not None:
-        _apply_client_disconnect_to_logged_metadata(logging_obj.model_call_details.setdefault("litellm_params", {}))
+        _apply_client_disconnect_to_logged_metadata(_logged_litellm_params(logging_obj.model_call_details))
         _apply_client_disconnect_to_logged_metadata(logging_obj.model_call_details)
 
     _apply_client_disconnect_to_logged_metadata(request_data)
-    if request_data.get("litellm_params") is None:
-        request_data["litellm_params"] = {}
-    _apply_client_disconnect_to_logged_metadata(request_data["litellm_params"])
+    _apply_client_disconnect_to_logged_metadata(_logged_litellm_params(request_data))
 
     verbose_proxy_logger.debug(
         "Recorded streaming client disconnect with error_code=499 for litellm_call_id=%s",

@@ -255,7 +255,8 @@ def truncate_tool_name(name: str) -> str:
 
 
 def chat_member_name(namespace: str, name: str) -> str:
-    return truncate_tool_name(qualified_member_name(namespace, name))
+    full_name: Final = f"{namespace}{name}" if namespace.endswith("__") else qualified_member_name(namespace, name)
+    return truncate_tool_name(full_name)
 
 
 @dataclass(frozen=True, slots=True)

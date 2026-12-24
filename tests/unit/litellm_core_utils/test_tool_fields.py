@@ -11,6 +11,8 @@ from litellm import Router
 from litellm._logging import verbose_logger
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.litellm_core_utils.tool_fields import (
+    chat_member_name,
+    qualified_member_name,
     tool_params_without_hosted_mcp,
     tools_without_hosted_mcp,
     tools_without_mcp_servers,
@@ -26,6 +28,20 @@ _MALFORMED_TOOLS: Final = (
     {"type": "function"},
     [{"type": "function", "function": {"name": "get_weather", "parameters": "object"}}],
 )
+
+
+@pytest.mark.parametrize(
+    ("namespace", "expected"),
+    [
+        ("functions", "functions__run"),
+        ("functions__", "functions__run"),
+        ("functions___", "functions___run"),
+        ("", "__run"),
+    ],
+)
+def test_chat_namespace_member_reuses_the_namespace_separator(namespace: str, expected: str) -> None:
+    assert chat_member_name(namespace, "run") == expected
+    assert qualified_member_name(namespace, "run") == f"{namespace}__run"
 
 
 def _deployment(name: str, **params: object) -> Mapping[str, object]:

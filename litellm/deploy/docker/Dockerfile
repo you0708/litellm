@@ -18,6 +18,74 @@ ARG PGBOUNCER_SHA256=afd25dd61ee6775d37b40629b87ce08736b3e6955f3057bb212e410fbf2
 
 FROM $UV_IMAGE AS uvbin
 
+FROM $LITELLM_BUILD_IMAGE AS security-wheels
+USER root
+COPY --from=uvbin /uv /usr/local/bin/uv
+RUN echo "https://packages.wolfi.dev/os" >> /etc/apk/repositories && \
+    apk add --no-cache gcc rust python-3.13 python-3.13-dev pkgconf \
+      openssl-4.0-dev=4.0.4-r0 openssl-4.0-libcrypto=4.0.4-r0 openssl-4.0-libssl=4.0.4-r0 && \
+    test "$(pkg-config --modversion openssl)" = 4.0.4
+ADD --checksum=sha256:eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9 \
+    https://files.pythonhosted.org/packages/de/41/6cbdcf9142d00fe82836fbb51e503e58088575cf7a0fe1dbff6695bf0840/cryptography-50.0.0.tar.gz /tmp/cryptography-50.0.0.tar.gz
+ADD --checksum=sha256:5dd9bda1c12b4162f6ff568eeb5e0ff956c28d14406e875cfe8a63a2d414ff20 \
+    https://files.pythonhosted.org/packages/bb/ad/5d6702db60b1e40b41ef513b6967ff5848f307d50f8449baf1634f5908f1/cryptography-50.0.1.tar.gz /tmp/cryptography-50.0.1.tar.gz
+RUN CARGO_BUILD_JOBS=2 OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
+    uv --no-config build --wheel --python python3.13 --out-dir /wheels/root /tmp/cryptography-50.0.0.tar.gz && \
+    CARGO_BUILD_JOBS=2 OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
+    uv --no-config build --wheel --python python3.13 --out-dir /wheels/admin /tmp/cryptography-50.0.1.tar.gz
+ADD --checksum=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
+    https://files.pythonhosted.org/packages/a9/2d/610db864d7513158cebb8f36cc88e67e73bd6c7aa1905ef18d89e1281c81/opentelemetry_api-1.45.2-py3-none-any.whl /wheels/admin/opentelemetry_api-1.45.2-py3-none-any.whl
+ADD --checksum=sha256:7a3742debf6b879e912dbb9819ceec1594be812452b78c5f2e2dfc56564954f8 \
+    https://files.pythonhosted.org/packages/e8/55/40e45bf052ee8ee12a4dfd785519660f8effa7b065442b91646ec6828619/pyjwt-2.15.0-py3-none-any.whl /wheels/admin/pyjwt-2.15.0-py3-none-any.whl
+
+ADD --checksum=sha256:825a8fdd18d7bfcb1b86735e9805c59b7400d55c4060d3df5331b62ae452f004 \
+    https://files.pythonhosted.org/packages/58/ef/bf79bc47e914dfabc56657bb6a2d33340b1faa5a514b0b92e842aa088d1e/fastapi-0.163.2-py3-none-any.whl /wheels/root/fastapi-0.163.2-py3-none-any.whl
+
+FROM ghcr.io/berriai/litellm@sha256:985c86adab944dc7d8dc88ff8a1b8d325c221b196c965ab1747f29eb5a33fc07 AS runtime-prebuilt
+ARG LITELLM_RELEASE_TAG=""
+ENV LITELLM_RELEASE_TAG=${LITELLM_RELEASE_TAG}
+USER root
+RUN --mount=type=bind,from=uvbin,source=/uv,target=/tmp/uv \
+    --mount=type=bind,from=security-wheels,source=/wheels,target=/security-wheels \
+    apk add --no-cache glibc-2.44=2.44-r39 glibc-2.44-locale-posix=2.44-r39 ld-linux-2.44=2.44-r39 libcrypt1-2.44=2.44-r39 && \
+    /tmp/uv --no-config pip install --python /app/.venv/bin/python --reinstall --no-deps --no-index /security-wheels/root/*.whl && \
+    /tmp/uv --no-config pip install --python /opt/liteadmin/bin/python --reinstall --no-deps --no-index /security-wheels/admin/*.whl && \
+    /tmp/uv --no-config pip check --python /opt/liteadmin/bin/python
+COPY --chown=65532:65532 litellm/litellm_core_utils/tool_fields.py /app/.venv/lib/python3.13/site-packages/litellm/litellm_core_utils/tool_fields.py
+COPY --chown=65532:65532 litellm/proxy/common_request_processing.py /app/.venv/lib/python3.13/site-packages/litellm/proxy/common_request_processing.py
+COPY --chown=65532:65532 litellm/router_rust/invoke/streaming.py /app/.venv/lib/python3.13/site-packages/litellm/router_rust/invoke/streaming.py
+COPY --chown=65532:65532 litellm/proxy/_lazy_features.py /app/.venv/lib/python3.13/site-packages/litellm/proxy/_lazy_features.py
+COPY --chown=65532:65532 litellm/proxy/control_plane/proxy/allowlist.py /app/.venv/lib/python3.13/site-packages/litellm/proxy/control_plane/proxy/allowlist.py
+COPY --chown=65532:65532 litellm/proxy/route_priority.py /app/.venv/lib/python3.13/site-packages/litellm/proxy/route_priority.py
+COPY --chown=65532:65532 litellm/proxy/route_metadata.py /app/.venv/lib/python3.13/site-packages/litellm/proxy/route_metadata.py
+COPY --chown=65532:65532 litellm/runtime/backend/main.py /app/.venv/lib/python3.13/site-packages/litellm/runtime/backend/main.py
+COPY --chown=65532:65532 litellm/runtime/gateway/main.py /app/.venv/lib/python3.13/site-packages/litellm/runtime/gateway/main.py
+COPY --chown=65532:65532 litellm/runtime/gateway/main.py /app/gateway/main.py
+RUN /app/.venv/bin/python - <<'PYRECORD'
+import base64
+import csv
+import hashlib
+from importlib.metadata import distribution
+from pathlib import Path
+
+dist = distribution("litellm")
+record = next(Path(dist.locate_file(p)) for p in dist.files if str(p).endswith(".dist-info/RECORD"))
+rows = list(csv.reader(record.open(newline="")))
+for row in rows:
+    if row[0] in ("litellm/litellm_core_utils/tool_fields.py", "litellm/proxy/common_request_processing.py",
+                   "litellm/proxy/_lazy_features.py",
+                   "litellm/proxy/control_plane/proxy/allowlist.py",
+                   "litellm/proxy/route_priority.py",
+                   "litellm/proxy/route_metadata.py", "litellm/router_rust/invoke/streaming.py",
+                   "litellm/runtime/backend/main.py", "litellm/runtime/gateway/main.py"):
+        content = Path(dist.locate_file(row[0])).read_bytes()
+        row[1] = "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=").decode()
+        row[2] = str(len(content))
+with record.open("w", newline="") as output:
+    csv.writer(output).writerows(rows)
+PYRECORD
+USER 65532:65532
+
 FROM $LITELLM_BUILD_IMAGE AS prisma-openssl-builder
 ARG OPENSSL_VERSION=3.5.10
 ARG OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
